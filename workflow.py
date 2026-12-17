@@ -69,8 +69,10 @@ def news(morning: Morning, ctx: Ctx) -> dict:
         if page is None:
             return {"mentions": [], "note": "News didn't answer"}
         for item in ElementTree.fromstring(page.text).iter("item"):
-            found.append(mention(brand, "News",
-                                 item.findtext("title"),
+            title = item.findtext("title") or ""
+            if brand.lower() not in title.lower():
+                continue  # the brand is only somewhere on the page
+            found.append(mention(brand, "News", title,
                                  item.findtext("link")))
     ctx.log.info(f"News: {len(found)} mentions")
     return {"mentions": found, "note": ""}
@@ -214,32 +216,71 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
     return {"mentions": mentions, "notes": notes}
 
 
-ORDER = ["complaint", "looking to buy", "praise", "other"]
+HEADINGS = {
+    "complaint": ("Complaints", "#c0392b"),
+    "looking to buy": ("Looking to buy", "#1e7e34"),
+    "praise": ("Praise", "#1f6fb2"),
+    "other": ("Other mentions", "#777"),
+}
+
+
+def item(m):
+    title = html.escape(m["text"])
+    return (f'<li style="margin:4px 0"><a href="{m["url"]}" '
+            f'style="color:#111;text-decoration:none">{title}</a> '
+            f'<span style="color:#888">· {m["source"]}</span></li>')
+
+
+def report(mentions, notes):
+    count = lambda t: sum(m["tag"] == t for m in mentions)
+    parts = [
+        '<div style="font-family:Arial,sans-serif;'
+        'max-width:640px;color:#111;line-height:1.4">',
+        "<h2 style=\"margin:0\">Yesterday's mentions</h2>",
+        f'<p style="color:#555;margin:4px 0 16px">'
+        f"{len(mentions)} in all · {count('complaint')} "
+        f"complaints · {count('looking to buy')} looking "
+        f"to buy · {count('praise')} praise</p>",
+    ]
+    for brand in BRANDS:
+        mine = [m for m in mentions if m["brand"] == brand]
+        parts.append(
+            f'<h3 style="border-bottom:1px solid #ddd;'
+            f'padding-bottom:4px">{brand} '
+            f'<span style="color:#888;font-weight:normal">'
+            f"({len(mine)})</span></h3>")
+        for tag, (heading, color) in HEADINGS.items():
+            group = [m for m in mine if m["tag"] == tag]
+            if not group:
+                continue
+            shown = group if tag != "other" else group[:5]
+            parts.append(
+                f'<p style="margin:10px 0 2px;color:{color};'
+                f'font-weight:bold">{heading} ({len(group)})</p>'
+                '<ul style="margin:0;padding-left:18px">'
+                + "".join(item(m) for m in shown) + "</ul>")
+            if len(group) > len(shown):
+                parts.append(f'<p style="color:#888;margin:2px 0 0 18px">'
+                             f"and {len(group) - len(shown)} more</p>")
+    for note in notes:
+        parts.append(f'<p style="color:#c0392b">Note: {note}</p>')
+    return "".join(parts) + "</div>"
 
 
 @wf.node(depends=[tag], retry=Retry(max_attempts=1),
          env=["RESEND_API_KEY", "MY_EMAIL"])
 def email(tag: dict, ctx: Ctx) -> dict:
     mentions = tag["mentions"]
-    lines = []
-    for brand in BRANDS:
-        mine = [m for m in mentions if m["brand"] == brand]
-        mine.sort(key=lambda m: ORDER.index(m["tag"]))
-        lines.append(f"{brand}: {len(mine)} mentions")
-        for m in mine:
-            lines.append(f"  [{m['tag']}] {m['source']}: "
-                         f"{m['text']}\n  {m['url']}")
-        lines.append("")
-    for note in tag["notes"]:
-        lines.append(f"Note: {note}")
-    subject = f"Brand mentions: {len(mentions)} new"
+    asks = sum(m["tag"] == "complaint" for m in mentions)
+    subject = (f"Brand mentions: {asks} complaints, "
+               f"{len(mentions)} in all")
     ctx.log.info(f"Sending the report on {len(mentions)} mentions")
     resend.api_key = os.environ["RESEND_API_KEY"]
     resend.Emails.send({
         "from": "Brand mentions <onboarding@resend.dev>",
         "to": os.environ["MY_EMAIL"],
         "subject": subject,
-        "text": "\n".join(lines),
+        "html": report(mentions, tag["notes"]),
     })
     ctx.log.info("Report sent")
     return {"mentions": len(mentions)}
