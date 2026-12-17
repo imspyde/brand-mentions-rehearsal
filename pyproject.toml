@@ -1,0 +1,13 @@
+[project]
+name = "brand-mentions"
+version = "0.1.0"
+description = "Every morning: yesterday's mentions of your brands, tagged and emailed"
+requires-python = ">=3.13"
+dependencies = [
+    "dagflows>=0.7.2",
+    "httpx>=0.28",
+    "resend>=2.57",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.21",
+    "numpy>=2",
+]
