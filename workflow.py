@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from xml.etree import ElementTree
 
 import httpx
+import markdown
 import resend
 
 from dagflows.authoring import Execution, Retry, Workflow
@@ -217,54 +218,40 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
 
 
 HEADINGS = {
-    "complaint": ("Complaints", "#c0392b"),
-    "looking to buy": ("Looking to buy", "#1e7e34"),
-    "praise": ("Praise", "#1f6fb2"),
-    "other": ("Other mentions", "#777"),
+    "complaint": "Complaints",
+    "looking to buy": "Looking to buy",
+    "praise": "Praise",
+    "other": "Other mentions",
 }
 
 
-def item(m):
-    title = html.escape(m["text"])
-    return (f'<li style="margin:4px 0"><a href="{m["url"]}" '
-            f'style="color:#111;text-decoration:none">{title}</a> '
-            f'<span style="color:#888">· {m["source"]}</span></li>')
-
-
 def report(mentions, notes):
+    """The report in Markdown: easy to write, easy to read."""
     count = lambda t: sum(m["tag"] == t for m in mentions)
-    parts = [
-        '<div style="font-family:Arial,sans-serif;'
-        'max-width:640px;color:#111;line-height:1.4">',
-        "<h2 style=\"margin:0\">Yesterday's mentions</h2>",
-        f'<p style="color:#555;margin:4px 0 16px">'
-        f"{len(mentions)} in all · {count('complaint')} "
-        f"complaints · {count('looking to buy')} looking "
-        f"to buy · {count('praise')} praise</p>",
+    md = [
+        "# Yesterday's mentions",
+        f"{len(mentions)} in all · {count('complaint')} complaints"
+        f" · {count('looking to buy')} looking to buy"
+        f" · {count('praise')} praise",
     ]
     for brand in BRANDS:
         mine = [m for m in mentions if m["brand"] == brand]
-        parts.append(
-            f'<h3 style="border-bottom:1px solid #ddd;'
-            f'padding-bottom:4px">{brand} '
-            f'<span style="color:#888;font-weight:normal">'
-            f"({len(mine)})</span></h3>")
-        for tag, (heading, color) in HEADINGS.items():
+        md.append(f"## {brand} ({len(mine)})")
+        for tag, heading in HEADINGS.items():
             group = [m for m in mine if m["tag"] == tag]
             if not group:
                 continue
-            shown = group if tag != "other" else group[:5]
-            parts.append(
-                f'<p style="margin:10px 0 2px;color:{color};'
-                f'font-weight:bold">{heading} ({len(group)})</p>'
-                '<ul style="margin:0;padding-left:18px">'
-                + "".join(item(m) for m in shown) + "</ul>")
+            md.append(f"**{heading} ({len(group)})**\n")
+            shown = group[:5] if tag == "other" else group
+            for m in shown:
+                title = m["text"].replace("[", "(").replace("]", ")")
+                md.append(f"- [{title}]({m['url']})"
+                          f" · {m['source']}")
             if len(group) > len(shown):
-                parts.append(f'<p style="color:#888;margin:2px 0 0 18px">'
-                             f"and {len(group) - len(shown)} more</p>")
-    for note in notes:
-        parts.append(f'<p style="color:#c0392b">Note: {note}</p>')
-    return "".join(parts) + "</div>"
+                md.append(f"- and {len(group) - len(shown)} more")
+            md.append("")
+    md += [f"*Note: {note}*" for note in notes]
+    return "\n".join(md)
 
 
 @wf.node(depends=[tag], retry=Retry(max_attempts=1),
@@ -274,13 +261,15 @@ def email(tag: dict, ctx: Ctx) -> dict:
     asks = sum(m["tag"] == "complaint" for m in mentions)
     subject = (f"Brand mentions: {asks} complaints, "
                f"{len(mentions)} in all")
+    text = report(mentions, tag["notes"])
     ctx.log.info(f"Sending the report on {len(mentions)} mentions")
     resend.api_key = os.environ["RESEND_API_KEY"]
     resend.Emails.send({
         "from": "Brand mentions <onboarding@resend.dev>",
         "to": os.environ["MY_EMAIL"],
         "subject": subject,
-        "html": report(mentions, tag["notes"]),
+        "html": markdown.markdown(text),
+        "text": text,
     })
     ctx.log.info("Report sent")
     return {"mentions": len(mentions)}
