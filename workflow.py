@@ -194,7 +194,8 @@ def best_label(tokens, model, text: str):
 
 
 @wf.node(depends=[news, hacker_news, youtube, github],
-         execution=Execution(timeout_secs=600))
+         execution=Execution(machine="gp-4",
+                             timeout_secs=600))
 def tag(inputs: Inputs, ctx: Ctx) -> dict:
     mentions, notes, seen = [], [], set()
     for source in ("news", "hacker_news", "youtube", "github"):
