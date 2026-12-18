@@ -16,6 +16,10 @@ def since() -> int:
 def get(url: str, **params) -> httpx.Response:
     page = httpx.get(url, params=params, headers=AGENT,
                      timeout=20, follow_redirects=True)
+    if page.status_code == 429:  # too many requests
+        time.sleep(20)
+        page = httpx.get(url, params=params, headers=AGENT,
+                         timeout=20, follow_redirects=True)
     page.raise_for_status()
     return page
 

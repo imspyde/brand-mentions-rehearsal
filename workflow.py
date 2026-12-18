@@ -1,4 +1,3 @@
-import time
 from dataclasses import dataclass
 
 from dagflows.authoring import Execution, Retry, Workflow
@@ -25,17 +24,13 @@ def collect(name, fetch, what, ctx: Ctx) -> dict:
     ctx.log.info(f"{name}: try {ctx.attempt + 1} of 3")
     try:
         found = fetch(what)
-    except Exception as error:
-        wait = 5
-        answer = getattr(error, "response", None)
-        if answer is not None and answer.status_code == 429:
-            wait = 30 * (ctx.attempt + 1)  # too many requests
+    except Exception:
         if not last_try:
             ctx.log.info(f"{name} didn't answer, "
-                         f"trying again in {wait} s")
+                         "trying again in 5 s")
             raise Fail(f"{name} didn't answer",
                        category=EXECUTION,
-                       retry_after_ms=wait * 1000)
+                       retry_after_ms=5_000)
         ctx.log.info(f"{name} still didn't answer, "
                      "noting it in the report")
         return {"mentions": [],
@@ -72,8 +67,6 @@ def youtube(brands: Brands, ctx: Ctx) -> dict:
     env=["YOUTUBE_API_KEY"],
 )
 def comments(brands: Brands, ctx: Ctx) -> dict:
-    if ctx.attempt == 0:
-        time.sleep(20)  # let the youtube node go first
     return collect("Comments", sources.comments,
                    brands.names, ctx)
 
