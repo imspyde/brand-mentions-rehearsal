@@ -27,6 +27,22 @@ def mention(brand, source, title, text, url) -> dict:
             "text": html.unescape(text).strip()[:300]}
 
 
+COMMON = {"the", "and", "is", "to", "a", "of", "it",
+          "for", "you", "your", "this", "that", "in", "on",
+          "my", "i", "with", "are", "from", "what", "how",
+          "not", "have", "was", "after", "new", "at"}
+
+
+def english(m: dict) -> bool:
+    """Latin letters and some common English words."""
+    text = (m["title"] + " " + m["text"]).lower()
+    letters = [c for c in text if c.isalpha()]
+    latin = sum(c.isascii() for c in letters)
+    words = {w.strip("!?.,:;()|#'\"") for w in text.split()}
+    return (latin >= 0.8 * len(letters)
+            and bool(words & COMMON))
+
+
 def news(names: list[str]) -> list[dict]:
     found = []
     for brand in names:

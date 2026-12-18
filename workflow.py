@@ -88,7 +88,7 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
         got = inputs[name].value()
         notes += [got["note"]] if got["note"] else []
         for m in got["mentions"]:
-            if m["url"] not in seen:
+            if m["url"] not in seen and sources.english(m):
                 seen.add(m["url"])
                 found.append(m)
     ctx.log.info(f"Tagging {len(found)} mentions")
