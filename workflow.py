@@ -14,7 +14,6 @@ wf = Workflow("brand-mentions")
 @dataclass
 class Brands:
     names: list[str]
-    repos: list[str]
 
 
 brands = wf.trigger("brands", event=Brands)
@@ -54,16 +53,6 @@ def news(brands: Brands, ctx: Ctx) -> dict:
     depends=[brands],
     execution=Execution(machine="gp-2", timeout_secs=60),
     retry=Retry(max_attempts=3),
-)
-def hacker_news(brands: Brands, ctx: Ctx) -> dict:
-    return collect("Hacker News", sources.hacker_news,
-                   brands.names, ctx)
-
-
-@wf.node(
-    depends=[brands],
-    execution=Execution(machine="gp-2", timeout_secs=60),
-    retry=Retry(max_attempts=3),
     env=["YOUTUBE_API_KEY"],
 )
 def youtube(brands: Brands, ctx: Ctx) -> dict:
@@ -75,20 +64,20 @@ def youtube(brands: Brands, ctx: Ctx) -> dict:
     depends=[brands],
     execution=Execution(machine="gp-2", timeout_secs=60),
     retry=Retry(max_attempts=3),
+    env=["YOUTUBE_API_KEY"],
 )
-def github(brands: Brands, ctx: Ctx) -> dict:
-    return collect("GitHub", sources.github,
-                   brands.repos, ctx)
+def comments(brands: Brands, ctx: Ctx) -> dict:
+    return collect("Comments", sources.comments,
+                   brands.names, ctx)
 
 
 @wf.node(
-    depends=[news, hacker_news, youtube, github],
+    depends=[news, youtube, comments],
     execution=Execution(machine="gp-4", timeout_secs=600),
 )
 def tag(inputs: Inputs, ctx: Ctx) -> dict:
     found, notes, seen = [], [], set()
-    for name in ["news", "hacker_news",
-                 "youtube", "github"]:
+    for name in ["news", "youtube", "comments"]:
         got = inputs[name].value()
         notes += [got["note"]] if got["note"] else []
         for m in got["mentions"]:
@@ -98,7 +87,8 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
     ctx.log.info(f"Tagging {len(found)} mentions")
     tagger = load_tagger(ctx.log.info)
     for m in found:
-        m["tag"] = tagger(m["title"] + "\n" + m["text"][:100])
+        m["tag"] = tagger(m["title"] + "\n"
+                          + m["text"][:100])
         ctx.log.info(f"{m['tag']}: {m['title'][:40]}")
     return {"mentions": found, "notes": notes}
 

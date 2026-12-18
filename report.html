@@ -1,78 +1,96 @@
 <html>
 <head>
 <style>
-  body    { font-family: Arial, sans-serif; color: #202124; }
-  .page   { max-width: 640px; margin: auto; }
-  .muted  { color: #5f6368; font-size: 13px; }
-  .card   { background: #f8f9fa; border-radius: 4px;
-            padding: 8px 12px; margin: 10px 0; }
-  .card a { color: #202124; font-weight: bold;
-            text-decoration: none; }
-  .complaint      { border-left: 4px solid #d93025; }
-  .looking-to-buy { border-left: 4px solid #188038; }
-  .praise         { border-left: 4px solid #1a73e8; }
-  h3.complaint, h3.looking-to-buy, h3.praise
-                  { border: none; margin-bottom: 0; }
-  h3.complaint      { color: #d93025; }
-  h3.looking-to-buy { color: #188038; }
-  h3.praise         { color: #1a73e8; }
-  .snippet { color: #3c4043; font-size: 14px;
+  body   { font-family: Arial, sans-serif; color: #202124;
+           background: #f1f3f4; margin: 0; }
+  .page  { max-width: 680px; margin: 0 auto; padding: 24px;
+           background: #ffffff; }
+  h2     { margin: 0 0 4px; }
+  h3     { margin: 28px 0 8px; font-size: 16px; }
+  .muted { color: #5f6368; font-size: 13px; }
+  table  { width: 100%; border-collapse: collapse;
+           font-size: 14px; }
+  th     { text-align: left; background: #f8f9fa;
+           color: #5f6368; font-size: 12px;
+           text-transform: uppercase; padding: 8px;
+           border-bottom: 1px solid #dadce0; }
+  td     { padding: 10px 8px; vertical-align: top;
+           border-bottom: 1px solid #eeeeee; }
+  td.num { text-align: center; font-weight: bold; }
+  td a   { color: #1a73e8; font-weight: bold;
+           text-decoration: none; }
+  .tag   { display: inline-block; padding: 2px 8px;
+           border-radius: 10px; font-size: 12px;
+           font-weight: bold; white-space: nowrap; }
+  .complaint      { background: #fce8e6; color: #c5221f; }
+  .looking-to-buy { background: #e6f4ea; color: #137333; }
+  .praise         { background: #e8f0fe; color: #1967d2; }
+  .other          { background: #f1f3f4; color: #5f6368; }
+  .snippet { color: #5f6368; font-size: 13px;
              margin-top: 4px; }
-  .note   { background: #fef7e0; padding: 8px 12px;
-            border-radius: 4px; }
+  .note  { background: #fef7e0; padding: 8px 12px;
+           border-radius: 4px; margin-top: 16px; }
 </style>
 </head>
 <body>
 <div class="page">
   <h2>Brand mentions</h2>
-  <p class="muted">
-    {{ day }} · last 24 hours · {{ found | length }} in all
-    {% for tag, title, hint in sections %}
-      · {{ title }}:
-      {{ found | selectattr("tag", "eq", tag) | list | length }}
-    {% endfor %}<br>
-    {% for brand, items in found | groupby("brand") %}
-      {{ brand }} {{ items | length }}{% if not loop.last %} · {% endif %}
-    {% endfor %}
-  </p>
+  <div class="muted">{{ day }} · last 24 hours ·
+    {{ found | length }} mentions</div>
 
-  {% for tag, title, hint in sections %}
-    {% set items = found | selectattr("tag", "eq", tag) | list %}
-    {% if items %}
-      <h3 class="{{ tag | replace(' ', '-') }}">
-        {{ title }} ({{ items | length }})</h3>
-      <div class="muted">{{ hint }}</div>
-      {% for m in items %}
-        <div class="card {{ tag | replace(' ', '-') }}">
-          <a href="{{ m.url }}">{{ m.title }}</a>
-          <div class="muted">{{ m.brand }} · {{ m.source }}</div>
-          {% if m.text %}
-            <div class="snippet">{{ m.text[:160] }}</div>
-          {% endif %}
-        </div>
+  <h3>At a glance</h3>
+  <table>
+    <tr><th>Brand</th>
+      {% for tag, title, hint in sections %}<th>{{ title }}</th>{% endfor %}
+      <th>Other</th><th>Total</th></tr>
+    {% for brand, items in found | groupby("brand") %}
+    <tr><td><b>{{ brand }}</b></td>
+      {% for tag, title, hint in sections %}
+        <td class="num">{{ items | selectattr("tag", "eq", tag) | list | length }}</td>
       {% endfor %}
-    {% endif %}
-  {% endfor %}
+      <td class="num">{{ items | selectattr("tag", "eq", "other") | list | length }}</td>
+      <td class="num">{{ items | length }}</td></tr>
+    {% endfor %}
+  </table>
+
+  {% set need = found | rejectattr("tag", "eq", "other") | list %}
+  {% if need %}
+  <h3>Needs your attention ({{ need | length }})</h3>
+  <table>
+    <tr><th>Tag</th><th>Mention</th><th>Brand</th><th>Source</th></tr>
+    {% for tag, title, hint in sections %}
+    {% for m in found | selectattr("tag", "eq", tag) %}
+    <tr>
+      <td><span class="tag {{ tag | replace(' ', '-') }}">{{ tag | capitalize }}</span></td>
+      <td><a href="{{ m.url }}">{{ m.title }}</a>
+        {% if m.text %}<div class="snippet">{{ m.text[:140] }}</div>{% endif %}</td>
+      <td>{{ m.brand }}</td>
+      <td class="muted">{{ m.source }}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+  </table>
+  {% endif %}
 
   {% set rest = found | selectattr("tag", "eq", "other") | list %}
   {% if rest %}
-    <h3>Other mentions ({{ rest | length }})</h3>
+  <h3>Other mentions ({{ rest | length }})</h3>
+  <table>
+    <tr><th>Mention</th><th>Brand</th><th>Source</th></tr>
     {% for brand, items in rest | groupby("brand") %}
-      <p><b>{{ brand }}</b> <span class="muted">({{ items | length }})</span></p>
-      <ul>
-      {% for m in items[:5] %}
-        <li><a href="{{ m.url }}">{{ m.title }}</a>
-            <span class="muted">· {{ m.source }}</span></li>
-      {% endfor %}
-      {% if items | length > 5 %}
-        <li class="muted">and {{ items | length - 5 }} more</li>
-      {% endif %}
-      </ul>
+    {% for m in items[:5] %}
+    <tr><td><a href="{{ m.url }}">{{ m.title }}</a></td>
+      <td>{{ m.brand }}</td><td class="muted">{{ m.source }}</td></tr>
     {% endfor %}
+    {% if items | length > 5 %}
+    <tr><td class="muted" colspan="3">and {{ items | length - 5 }} more for {{ brand }}</td></tr>
+    {% endif %}
+    {% endfor %}
+  </table>
   {% endif %}
 
   {% for note in notes %}
-    <p class="note">Note: {{ note }}</p>
+    <div class="note">Note: {{ note }}</div>
   {% endfor %}
 </div>
 </body>

@@ -10,7 +10,7 @@ MODEL = ("https://huggingface.co/MoritzLaurer/"
 LABELS = {
     "complaint": "a complaint or a problem",
     "praise": "praise",
-    "looking to buy": "looking to buy or choosing a tool",
+    "looking to buy": "deciding whether to buy",
     "other": "other: news or announcement",
 }
 PATH = "/tmp/model/model.onnx"
