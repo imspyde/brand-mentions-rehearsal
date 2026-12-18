@@ -1,5 +1,6 @@
 import os
 import time
+from html import unescape
 
 import feedparser
 import httpx
@@ -21,9 +22,10 @@ def get(url: str, **params) -> httpx.Response:
 
 
 def mention(brand, source, title, text, url) -> dict:
+    # YouTube sends titles with &#39; for ' and so on
     return {"brand": brand, "source": source,
-            "title": title.strip(), "url": url,
-            "text": text.strip()[:300]}
+            "title": unescape(title).strip(), "url": url,
+            "text": unescape(text).strip()[:300]}
 
 
 def news(names: list[str]) -> list[dict]:
