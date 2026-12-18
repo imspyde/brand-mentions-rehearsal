@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass
 
 from dagflows.authoring import Execution, Retry, Workflow
@@ -25,23 +26,16 @@ def collect(name, fetch, what, ctx: Ctx) -> dict:
     try:
         found = fetch(what)
     except Exception as error:
-        # DEBUG (temporary): status and reason only, never the URL
-        response = getattr(error, "response", None)
-        if response is not None:
-            try:
-                why = response.json()["error"]["errors"][0]
-            except Exception:
-                why = {}
-            ctx.log.info(f"DEBUG {name}: HTTP {response.status_code}"
-                         f" {why.get('reason')} {why.get('domain')}")
-        else:
-            ctx.log.info(f"DEBUG {name}: {type(error).__name__}")
+        wait = 5
+        answer = getattr(error, "response", None)
+        if answer is not None and answer.status_code == 429:
+            wait = 30 * (ctx.attempt + 1)  # too many requests
         if not last_try:
             ctx.log.info(f"{name} didn't answer, "
-                         "trying again in 5 s")
+                         f"trying again in {wait} s")
             raise Fail(f"{name} didn't answer",
                        category=EXECUTION,
-                       retry_after_ms=5_000)
+                       retry_after_ms=wait * 1000)
         ctx.log.info(f"{name} still didn't answer, "
                      "noting it in the report")
         return {"mentions": [],
@@ -78,6 +72,8 @@ def youtube(brands: Brands, ctx: Ctx) -> dict:
     env=["YOUTUBE_API_KEY"],
 )
 def comments(brands: Brands, ctx: Ctx) -> dict:
+    if ctx.attempt == 0:
+        time.sleep(20)  # let the youtube node go first
     return collect("Comments", sources.comments,
                    brands.names, ctx)
 
