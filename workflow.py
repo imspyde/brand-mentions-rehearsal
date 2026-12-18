@@ -98,7 +98,7 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
     ctx.log.info(f"Tagging {len(found)} mentions")
     tagger = load_tagger(ctx.log.info)
     for m in found:
-        m["tag"] = tagger(m["title"] + "\n" + m["text"])
+        m["tag"] = tagger(m["title"] + "\n" + m["text"][:100])
         ctx.log.info(f"{m['tag']}: {m['title'][:40]}")
     return {"mentions": found, "notes": notes}
 
