@@ -1,14 +1,17 @@
 [project]
 name = "brand-mentions"
 version = "0.1.0"
-description = "Every morning: yesterday's mentions of your brands, tagged and emailed"
+description = "Every morning: who talked about your brand, tagged complaint, praise or looking to buy"
 requires-python = ">=3.13"
 dependencies = [
     "dagflows>=0.7.2",
-    "httpx>=0.28",
-    "resend>=2.57",
-    "markdown>=3.7",
+    "httpx>=0.27",
+    "feedparser>=6",
+    "beautifulsoup4>=4.12",
     "onnxruntime>=1.20",
-    "tokenizers>=0.21,<1",
+    "tokenizers>=0.21,<1.0",
     "numpy>=2",
+    "resend>=2",
+    "jinja2>=3.1",
+    "css-inline>=0.14",
 ]

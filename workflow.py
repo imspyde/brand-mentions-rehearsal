@@ -1,275 +1,118 @@
-import html
-import os
-import re
-import time
 from dataclasses import dataclass
-from xml.etree import ElementTree
-
-import httpx
-import markdown
-import resend
 
 from dagflows.authoring import Execution, Retry, Workflow
 from dagflows.failure import EXECUTION, Fail
 from dagflows.runtime import Ctx, Inputs
 
-wf = Workflow("brand-mentions")
+import sources
+from report import send_report
+from tagger import load_tagger
 
-BRANDS = ["n8n", "Zapier", "Airtable"]
-REPOS = {"n8n": "n8n-io/n8n"}  # brands with public code
-DAY = 24 * 60 * 60
+wf = Workflow("brand-mentions")
 
 
 @dataclass
-class Morning:
-    note: str = ""
+class Brands:
+    names: list[str]
+    repos: list[str]
 
 
-morning = wf.trigger("morning", event=Morning)
-
-# every source node gets the same settings
-SOURCE = dict(
-    depends=[morning],
-    execution=Execution(timeout_secs=60),
-    retry=Retry(max_attempts=3),
-)
+brands = wf.trigger("brands", event=Brands)
 
 
-def fetch(ctx: Ctx, name: str, url: str, **params):
+def collect(name, fetch, what, ctx: Ctx) -> dict:
+    last_try = ctx.attempt == 2
+    ctx.log.info(f"{name}: try {ctx.attempt + 1} of 3")
     try:
-        page = httpx.get(url, params=params, timeout=10,
-                         headers={"User-Agent": "brand-mentions"})
-        page.raise_for_status()
-        return page
-    except httpx.HTTPError:
-        if ctx.attempt < 2:
+        found = fetch(what)
+    except Exception:
+        if not last_try:
             ctx.log.info(f"{name} didn't answer, "
                          "trying again in 5 s")
             raise Fail(f"{name} didn't answer",
                        category=EXECUTION,
                        retry_after_ms=5_000)
         ctx.log.info(f"{name} still didn't answer, "
-                     "leaving it out")
-        return None
-
-
-def mention(brand, source, text, url):
-    text = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
-    return {"brand": brand, "source": source,
-            "text": " ".join(text.split())[:300], "url": url}
-
-
-@wf.node(**SOURCE)
-def news(morning: Morning, ctx: Ctx) -> dict:
-    found = []
-    for brand in BRANDS:
-        page = fetch(ctx, "Google News",
-                     "https://news.google.com/rss/search",
-                     q=f'"{brand}" when:1d', hl="en-US",
-                     gl="US", ceid="US:en")
-        if page is None:
-            return {"mentions": [], "note": "News didn't answer"}
-        for item in ElementTree.fromstring(page.text).iter("item"):
-            title = item.findtext("title") or ""
-            if brand.lower() not in title.lower():
-                continue  # the brand is only somewhere on the page
-            found.append(mention(brand, "News", title,
-                                 item.findtext("link")))
-    ctx.log.info(f"News: {len(found)} mentions")
+                     "noting it in the report")
+        return {"mentions": [],
+                "note": f"{name} didn't answer"}
+    ctx.log.info(f"{name}: {len(found)} mentions")
     return {"mentions": found, "note": ""}
 
 
-@wf.node(**SOURCE)
-def hacker_news(morning: Morning, ctx: Ctx) -> dict:
-    found = []
-    since = int(time.time()) - DAY
-    for brand in BRANDS:
-        page = fetch(ctx, "Hacker News",
-                     "https://hn.algolia.com/api/v1/search_by_date",
-                     query=f'"{brand}"', typoTolerance="false",
-                     tags="(story,comment)",
-                     numericFilters=f"created_at_i>{since}")
-        if page is None:
-            return {"mentions": [],
-                    "note": "Hacker News didn't answer"}
-        for hit in page.json()["hits"]:
-            thread = hit.get("story_title") or ""
-            if re.search(r"hiring|hired", thread, re.I):
-                continue  # job posts name tools all the time
-            text = hit.get("title") or hit.get("comment_text")
-            url = ("https://news.ycombinator.com/item?id="
-                   + hit["objectID"])
-            found.append(mention(brand, "Hacker News", text, url))
-    ctx.log.info(f"Hacker News: {len(found)} mentions")
-    return {"mentions": found, "note": ""}
+@wf.node(
+    depends=[brands],
+    execution=Execution(machine="gp-2", timeout_secs=60),
+    retry=Retry(max_attempts=3),
+)
+def news(brands: Brands, ctx: Ctx) -> dict:
+    return collect("News", sources.news,
+                   brands.names, ctx)
 
 
-@wf.node(**SOURCE, env=["YOUTUBE_API_KEY"])
-def youtube(morning: Morning, ctx: Ctx) -> dict:
-    found = []
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                          time.gmtime(time.time() - DAY))
-    for brand in BRANDS:
-        page = fetch(ctx, "YouTube",
-                     "https://www.googleapis.com/youtube/v3/search",
-                     part="snippet", q=f'"{brand}"', type="video",
-                     publishedAfter=since, order="relevance",
-                     relevanceLanguage="en", maxResults=5,
-                     key=os.environ["YOUTUBE_API_KEY"])
-        if page is None:
-            return {"mentions": [], "note": "YouTube didn't answer"}
-        for video in page.json()["items"]:
-            url = ("https://www.youtube.com/watch?v="
-                   + video["id"]["videoId"])
-            found.append(mention(brand, "YouTube",
-                                 video["snippet"]["title"], url))
-    ctx.log.info(f"YouTube: {len(found)} mentions")
-    return {"mentions": found, "note": ""}
+@wf.node(
+    depends=[brands],
+    execution=Execution(machine="gp-2", timeout_secs=60),
+    retry=Retry(max_attempts=3),
+)
+def hacker_news(brands: Brands, ctx: Ctx) -> dict:
+    return collect("Hacker News", sources.hacker_news,
+                   brands.names, ctx)
 
 
-@wf.node(**SOURCE)
-def github(morning: Morning, ctx: Ctx) -> dict:
-    found = []
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                          time.gmtime(time.time() - DAY))
-    for brand, repo in REPOS.items():
-        page = fetch(ctx, "GitHub",
-                     f"https://api.github.com/repos/{repo}/issues",
-                     state="all", since=since, per_page=100)
-        if page is None:
-            return {"mentions": [], "note": "GitHub didn't answer"}
-        for issue in page.json():
-            if "pull_request" in issue or issue["created_at"] < since:
-                continue
-            found.append(mention(brand, "GitHub", issue["title"],
-                                 issue["html_url"]))
-    ctx.log.info(f"GitHub: {len(found)} new issues")
-    return {"mentions": found, "note": ""}
+@wf.node(
+    depends=[brands],
+    execution=Execution(machine="gp-2", timeout_secs=60),
+    retry=Retry(max_attempts=3),
+    env=["YOUTUBE_API_KEY"],
+)
+def youtube(brands: Brands, ctx: Ctx) -> dict:
+    return collect("YouTube", sources.youtube,
+                   brands.names, ctx)
 
 
-MODEL = ("https://huggingface.co/MoritzLaurer/"
-         "deberta-v3-base-zeroshot-v2.0/resolve/main/onnx/")
-LABELS = {
-    "complaint": "a complaint or a problem",
-    "praise": "praise",
-    "looking to buy": "looking to buy or choosing a tool",
-    "other": "other: news or announcement",
-}
+@wf.node(
+    depends=[brands],
+    execution=Execution(machine="gp-2", timeout_secs=60),
+    retry=Retry(max_attempts=3),
+)
+def github(brands: Brands, ctx: Ctx) -> dict:
+    return collect("GitHub", sources.github,
+                   brands.repos, ctx)
 
 
-def load_model(ctx: Ctx):
-    import onnxruntime
-    from tokenizers import Tokenizer
-
-    path = "/tmp/model.onnx"
-    with httpx.stream("GET", MODEL + "model.onnx", timeout=120,
-                      follow_redirects=True) as r, \
-            open(path, "wb") as f:
-        for chunk in r.iter_bytes(1 << 20):
-            f.write(chunk)
-    tokens = Tokenizer.from_str(httpx.get(
-        MODEL + "tokenizer.json", follow_redirects=True).text)
-    tokens.enable_truncation(512)
-    opts = onnxruntime.SessionOptions()
-    opts.graph_optimization_level = (
-        onnxruntime.GraphOptimizationLevel.ORT_ENABLE_BASIC)
-    model = onnxruntime.InferenceSession(path, opts)
-    ctx.log.info("Model loaded")
-    return tokens, model
-
-
-def best_label(tokens, model, text: str):
-    import numpy as np
-
-    pairs = [(text, f"This text is {d}.") for d in LABELS.values()]
-    enc = tokens.encode_batch(pairs)
-    n = max(len(e.ids) for e in enc)
-    pad = lambda rows: np.array(
-        [r + [0] * (n - len(r)) for r in rows], dtype=np.int64)
-    scores = model.run(None, {
-        "input_ids": pad([e.ids for e in enc]),
-        "attention_mask": pad([e.attention_mask for e in enc]),
-    })[0][:, 0]
-    p = np.exp(scores - scores.max())
-    p /= p.sum()
-    k = int(p.argmax())
-    return list(LABELS)[k], float(p[k])
-
-
-@wf.node(depends=[news, hacker_news, youtube, github],
-         execution=Execution(machine="gp-4",
-                             timeout_secs=600))
+@wf.node(
+    depends=[news, hacker_news, youtube, github],
+    execution=Execution(machine="gp-4", timeout_secs=600),
+)
 def tag(inputs: Inputs, ctx: Ctx) -> dict:
-    mentions, notes, seen = [], [], set()
-    for source in ("news", "hacker_news", "youtube", "github"):
-        result = inputs[source].value()
-        if result["note"]:
-            notes.append(result["note"])
-        for m in result["mentions"]:
+    found, notes, seen = [], [], set()
+    for name in ["news", "hacker_news",
+                 "youtube", "github"]:
+        got = inputs[name].value()
+        notes += [got["note"]] if got["note"] else []
+        for m in got["mentions"]:
             if m["url"] not in seen:
                 seen.add(m["url"])
-                mentions.append(m)
-    tokens, model = load_model(ctx)
-    for m in mentions:
-        label, sure = best_label(tokens, model, m["text"])
-        m["tag"] = label if sure >= 0.5 else "other"
-    ctx.log.info(f"Tagged {len(mentions)} mentions")
-    return {"mentions": mentions, "notes": notes}
+                found.append(m)
+    ctx.log.info(f"Tagging {len(found)} mentions")
+    tagger = load_tagger(ctx.log.info)
+    for m in found:
+        m["tag"] = tagger(m["title"] + "\n" + m["text"])
+        ctx.log.info(f"{m['tag']}: {m['title'][:40]}")
+    return {"mentions": found, "notes": notes}
 
 
-HEADINGS = {
-    "complaint": "Complaints",
-    "looking to buy": "Looking to buy",
-    "praise": "Praise",
-    "other": "Other mentions",
-}
-
-
-def report(mentions, notes):
-    """The report in Markdown: easy to write, easy to read."""
-    count = lambda t: sum(m["tag"] == t for m in mentions)
-    md = [
-        "# Yesterday's mentions",
-        f"{len(mentions)} in all · {count('complaint')} complaints"
-        f" · {count('looking to buy')} looking to buy"
-        f" · {count('praise')} praise",
-    ]
-    for brand in BRANDS:
-        mine = [m for m in mentions if m["brand"] == brand]
-        md.append(f"## {brand} ({len(mine)})")
-        for tag, heading in HEADINGS.items():
-            group = [m for m in mine if m["tag"] == tag]
-            if not group:
-                continue
-            md.append(f"**{heading} ({len(group)})**\n")
-            shown = group[:5] if tag == "other" else group
-            for m in shown:
-                title = m["text"].replace("[", "(").replace("]", ")")
-                md.append(f"- [{title}]({m['url']})"
-                          f" · {m['source']}")
-            if len(group) > len(shown):
-                md.append(f"- and {len(group) - len(shown)} more")
-            md.append("")
-    md += [f"*Note: {note}*" for note in notes]
-    return "\n".join(md)
-
-
-@wf.node(depends=[tag], retry=Retry(max_attempts=1),
-         env=["RESEND_API_KEY", "MY_EMAIL"])
-def email(tag: dict, ctx: Ctx) -> dict:
-    mentions = tag["mentions"]
-    asks = sum(m["tag"] == "complaint" for m in mentions)
-    subject = (f"Brand mentions: {asks} complaints, "
-               f"{len(mentions)} in all")
-    text = report(mentions, tag["notes"])
-    ctx.log.info(f"Sending the report on {len(mentions)} mentions")
-    resend.api_key = os.environ["RESEND_API_KEY"]
-    resend.Emails.send({
-        "from": "Brand mentions <onboarding@resend.dev>",
-        "to": os.environ["MY_EMAIL"],
-        "subject": subject,
-        "html": markdown.markdown(text),
-        "text": text,
-    })
+@wf.node(
+    depends=[tag],
+    env=["RESEND_API_KEY", "MY_EMAIL"],
+    retry=Retry(max_attempts=1),
+)
+def email(inputs: Inputs, ctx: Ctx) -> dict:
+    tagged = inputs["tag"].value()
+    found = tagged["mentions"]
+    ctx.log.info(f"Sending the report on "
+                 f"{len(found)} mentions")
+    send_report(found, tagged["notes"])
     ctx.log.info("Report sent")
-    return {"mentions": len(mentions)}
+    return {"mentions": len(found)}

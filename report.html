@@ -1,0 +1,79 @@
+<html>
+<head>
+<style>
+  body    { font-family: Arial, sans-serif; color: #202124; }
+  .page   { max-width: 640px; margin: auto; }
+  .muted  { color: #5f6368; font-size: 13px; }
+  .card   { background: #f8f9fa; border-radius: 4px;
+            padding: 8px 12px; margin: 10px 0; }
+  .card a { color: #202124; font-weight: bold;
+            text-decoration: none; }
+  .complaint      { border-left: 4px solid #d93025; }
+  .looking-to-buy { border-left: 4px solid #188038; }
+  .praise         { border-left: 4px solid #1a73e8; }
+  h3.complaint, h3.looking-to-buy, h3.praise
+                  { border: none; margin-bottom: 0; }
+  h3.complaint      { color: #d93025; }
+  h3.looking-to-buy { color: #188038; }
+  h3.praise         { color: #1a73e8; }
+  .snippet { color: #3c4043; font-size: 14px;
+             margin-top: 4px; }
+  .note   { background: #fef7e0; padding: 8px 12px;
+            border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h2>Brand mentions</h2>
+  <p class="muted">
+    {{ day }} · last 24 hours · {{ found | length }} in all
+    {% for tag, title, hint in sections %}
+      · {{ title }}:
+      {{ found | selectattr("tag", "eq", tag) | list | length }}
+    {% endfor %}<br>
+    {% for brand, items in found | groupby("brand") %}
+      {{ brand }} {{ items | length }}{% if not loop.last %} · {% endif %}
+    {% endfor %}
+  </p>
+
+  {% for tag, title, hint in sections %}
+    {% set items = found | selectattr("tag", "eq", tag) | list %}
+    {% if items %}
+      <h3 class="{{ tag | replace(' ', '-') }}">
+        {{ title }} ({{ items | length }})</h3>
+      <div class="muted">{{ hint }}</div>
+      {% for m in items %}
+        <div class="card {{ tag | replace(' ', '-') }}">
+          <a href="{{ m.url }}">{{ m.title }}</a>
+          <div class="muted">{{ m.brand }} · {{ m.source }}</div>
+          {% if m.text %}
+            <div class="snippet">{{ m.text[:160] }}</div>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% endif %}
+  {% endfor %}
+
+  {% set rest = found | selectattr("tag", "eq", "other") | list %}
+  {% if rest %}
+    <h3>Other mentions ({{ rest | length }})</h3>
+    {% for brand, items in rest | groupby("brand") %}
+      <p><b>{{ brand }}</b> <span class="muted">({{ items | length }})</span></p>
+      <ul>
+      {% for m in items[:5] %}
+        <li><a href="{{ m.url }}">{{ m.title }}</a>
+            <span class="muted">· {{ m.source }}</span></li>
+      {% endfor %}
+      {% if items | length > 5 %}
+        <li class="muted">and {{ items | length - 5 }} more</li>
+      {% endif %}
+      </ul>
+    {% endfor %}
+  {% endif %}
+
+  {% for note in notes %}
+    <p class="note">Note: {{ note }}</p>
+  {% endfor %}
+</div>
+</body>
+</html>
