@@ -24,7 +24,18 @@ def collect(name, fetch, what, ctx: Ctx) -> dict:
     ctx.log.info(f"{name}: try {ctx.attempt + 1} of 3")
     try:
         found = fetch(what)
-    except Exception:
+    except Exception as error:
+        # DEBUG (temporary): status and reason only, never the URL
+        response = getattr(error, "response", None)
+        if response is not None:
+            try:
+                why = response.json()["error"]["errors"][0]
+            except Exception:
+                why = {}
+            ctx.log.info(f"DEBUG {name}: HTTP {response.status_code}"
+                         f" {why.get('reason')} {why.get('domain')}")
+        else:
+            ctx.log.info(f"DEBUG {name}: {type(error).__name__}")
         if not last_try:
             ctx.log.info(f"{name} didn't answer, "
                          "trying again in 5 s")
