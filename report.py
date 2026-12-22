@@ -6,10 +6,8 @@ import resend
 from jinja2 import Environment, FileSystemLoader
 
 SECTIONS = [
-    ("complaint", "Complaints", "Answer these first"),
-    ("looking to buy", "Looking to buy",
-     "People choosing a tool right now"),
-    ("praise", "Praise", "Share or say thanks"),
+    ("negative", "Negative", "Answer these first"),
+    ("positive", "Positive", "Share or say thanks"),
 ]
 HERE = os.path.dirname(__file__)
 pages = Environment(loader=FileSystemLoader(HERE),
@@ -24,13 +22,12 @@ def build_html(found: list[dict], notes: list[str]):
 
 
 def send_report(found: list[dict], notes: list[str]):
-    need = sum(m["tag"] in ("complaint", "looking to buy")
-               for m in found)
+    need = sum(m["tag"] == "negative" for m in found)
     resend.api_key = os.environ["RESEND_API_KEY"]
     resend.Emails.send({
         "from": "Brand mentions <onboarding@resend.dev>",
         "to": os.environ["MY_EMAIL"],
-        "subject": f"Brand mentions: {need} need you, "
+        "subject": f"Brand mentions: {need} negative, "
                    f"{len(found)} in total",
         "html": build_html(found, notes),
     })

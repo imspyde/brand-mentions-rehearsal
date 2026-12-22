@@ -1,68 +1,31 @@
-import os
-
-import httpx
 import numpy as np
 import onnxruntime as ort
+from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
 
-MODEL = ("https://huggingface.co/MoritzLaurer/"
-         "deberta-v3-base-zeroshot-v2.0/resolve/main/onnx/")
-LABELS = {
-    "complaint": "a complaint or a problem",
-    "praise": "praise",
-    "looking to buy": "deciding whether to buy",
-    "other": "other: news or announcement",
-}
-PATH = "/tmp/model/model.onnx"
+# A small, free AI model from Hugging Face. It can sort text
+# into labels it was never trained on ("zero-shot").
+MODEL = "MoritzLaurer/deberta-v3-base-zeroshot-v2.0"
+LABELS = ["positive", "negative", "neutral"]
 
 
-def download(log) -> None:
-    os.makedirs(os.path.dirname(PATH), exist_ok=True)
-    log("Downloading the model (about 700 MB)")
-    with httpx.stream("GET", MODEL + "model.onnx",
-                      follow_redirects=True,
-                      timeout=120) as page:
-        page.raise_for_status()
-        with open(PATH, "wb") as f:
-            for chunk in page.iter_bytes(1 << 20):
-                f.write(chunk)
+def load_tagger():
+    path = hf_hub_download(MODEL, "onnx/model.onnx",
+                           cache_dir="/tmp/model")  # 700 MB
+    model = ort.InferenceSession(path)
+    words = Tokenizer.from_pretrained(MODEL)
+    words.enable_truncation(512)
+    words.enable_padding()
 
-
-def load_tagger(log):
-    download(log)
-    words = httpx.get(MODEL + "tokenizer.json",
-                      follow_redirects=True, timeout=60)
-    tok = Tokenizer.from_str(words.text)
-    tok.enable_truncation(512)
-    opts = ort.SessionOptions()
-    opts.graph_optimization_level = (
-        ort.GraphOptimizationLevel.ORT_ENABLE_BASIC)
-    model = ort.InferenceSession(PATH, opts)
-    names = [i.name for i in model.get_inputs()]
-    log("Model loaded")
-
-    def tag(text: str) -> str:
-        pairs = [(text, f"This text is {label}.")
-                 for label in LABELS.values()]
-        enc = tok.encode_batch(pairs)
-        n = max(len(e.ids) for e in enc)
-
-        def pad(rows):
-            return np.array([r + [0] * (n - len(r))
-                             for r in rows], dtype=np.int64)
-
-        feed = {"input_ids": pad([e.ids for e in enc]),
+    def tag(text):
+        # ask once per label: "This text is positive." ...
+        asks = [(text, f"This text is {x}.") for x in LABELS]
+        pairs = words.encode_batch(asks)
+        feed = {"input_ids": [p.ids for p in pairs],
                 "attention_mask":
-                    pad([e.attention_mask for e in enc])}
-        if "token_type_ids" in names:
-            feed["token_type_ids"] = pad(
-                [e.type_ids for e in enc])
+                    [p.attention_mask for p in pairs]}
+        feed = {k: np.array(v) for k, v in feed.items()}
         yes = model.run(None, feed)[0][:, 0]
-        sure = np.exp(yes - yes.max())
-        sure /= sure.sum()
-        best = int(sure.argmax())
-        if sure[best] < 0.5:
-            return "other"
-        return list(LABELS)[best]
+        return LABELS[int(yes.argmax())]  # the best fit
 
     return tag

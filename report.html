@@ -22,10 +22,10 @@
   .tag   { display: inline-block; padding: 2px 8px;
            border-radius: 10px; font-size: 12px;
            font-weight: bold; white-space: nowrap; }
-  .complaint      { background: #fce8e6; color: #c5221f; }
-  .looking-to-buy { background: #e6f4ea; color: #137333; }
-  .praise         { background: #e8f0fe; color: #1967d2; }
-  .other          { background: #f1f3f4; color: #5f6368; }
+  .negative       { background: #fce8e6; color: #c5221f; }
+  
+  .positive       { background: #e6f4ea; color: #137333; }
+  .neutral        { background: #f1f3f4; color: #5f6368; }
   .snippet { color: #5f6368; font-size: 13px;
              margin-top: 4px; }
   .note  { background: #fef7e0; padding: 8px 12px;
@@ -42,18 +42,18 @@
   <table>
     <tr><th>Brand</th>
       {% for tag, title, hint in sections %}<th>{{ title }}</th>{% endfor %}
-      <th>Other</th><th>Total</th></tr>
+      <th>Neutral</th><th>Total</th></tr>
     {% for brand, items in found | groupby("brand") %}
     <tr><td><b>{{ brand }}</b></td>
       {% for tag, title, hint in sections %}
         <td class="num">{{ items | selectattr("tag", "eq", tag) | list | length }}</td>
       {% endfor %}
-      <td class="num">{{ items | selectattr("tag", "eq", "other") | list | length }}</td>
+      <td class="num">{{ items | selectattr("tag", "eq", "neutral") | list | length }}</td>
       <td class="num">{{ items | length }}</td></tr>
     {% endfor %}
   </table>
 
-  {% set need = found | rejectattr("tag", "eq", "other") | list %}
+  {% set need = found | rejectattr("tag", "eq", "neutral") | list %}
   {% if need %}
   <h3>Needs your attention ({{ need | length }})</h3>
   <table>
@@ -72,9 +72,9 @@
   </table>
   {% endif %}
 
-  {% set rest = found | selectattr("tag", "eq", "other") | list %}
+  {% set rest = found | selectattr("tag", "eq", "neutral") | list %}
   {% if rest %}
-  <h3>Other mentions ({{ rest | length }})</h3>
+  <h3>Neutral mentions ({{ rest | length }})</h3>
   <table>
     <tr><th>Mention</th><th>Brand</th><th>Source</th></tr>
     {% for brand, items in rest | groupby("brand") %}

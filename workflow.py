@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 
 from dagflows.authoring import Execution, Retry, Workflow
@@ -17,26 +18,22 @@ class Brands:
 
 
 brands = wf.trigger("brands", event=Brands)
+SOURCES = ["news", "youtube", "comments"]
 
 
-def collect(name, fetch, what, ctx: Ctx) -> dict:
-    last_try = ctx.attempt == 2
-    ctx.log.info(f"{name}: try {ctx.attempt + 1} of 3")
+def collect(name, fetch, names, ctx: Ctx) -> dict:
     try:
-        found = fetch(what)
-    except Exception:
-        if not last_try:
-            ctx.log.info(f"{name} didn't answer, "
-                         "trying again in 5 s")
-            raise Fail(f"{name} didn't answer",
+        found = sum([fetch(brand) for brand in names], [])
+        note = ""
+    except Exception as error:
+        if ctx.attempt < 2:  # tries 1 and 2: try again
+            raise Fail(f"{name} didn't answer: {error}",
                        category=EXECUTION,
                        retry_after_ms=5_000)
-        ctx.log.info(f"{name} still didn't answer, "
-                     "noting it in the report")
-        return {"mentions": [],
-                "note": f"{name} didn't answer"}
-    ctx.log.info(f"{name}: {len(found)} mentions")
-    return {"mentions": found, "note": ""}
+        found, note = [], f"{name} didn't answer"
+    ctx.log.info(f"{name}, try {ctx.attempt + 1} of 3: "
+                 f"{len(found)} mentions {note}")
+    return {"mentions": found, "note": note}
 
 
 @wf.node(
@@ -76,20 +73,14 @@ def comments(brands: Brands, ctx: Ctx) -> dict:
     execution=Execution(machine="gp-4", timeout_secs=600),
 )
 def tag(inputs: Inputs, ctx: Ctx) -> dict:
-    found, notes, seen = [], [], set()
-    for name in ["news", "youtube", "comments"]:
-        got = inputs[name].value()
-        notes += [got["note"]] if got["note"] else []
-        for m in got["mentions"]:
-            if m["url"] not in seen and sources.english(m):
-                seen.add(m["url"])
-                found.append(m)
-    ctx.log.info(f"Tagging {len(found)} mentions")
-    tagger = load_tagger(ctx.log.info)
+    got = [inputs[n].value() for n in SOURCES]
+    found = sum([g["mentions"] for g in got], [])
+    tagger = load_tagger()
     for m in found:
-        m["tag"] = tagger(m["title"] + "\n"
-                          + m["text"][:100])
-        ctx.log.info(f"{m['tag']}: {m['title'][:40]}")
+        m["tag"] = tagger(m["title"] + " " + m["text"][:100])
+    counts = Counter(m["tag"] for m in found)
+    ctx.log.info(f"Tagged {len(found)}: {dict(counts)}")
+    notes = [g["note"] for g in got]
     return {"mentions": found, "notes": notes}
 
 
@@ -101,8 +92,6 @@ def tag(inputs: Inputs, ctx: Ctx) -> dict:
 def email(inputs: Inputs, ctx: Ctx) -> dict:
     tagged = inputs["tag"].value()
     found = tagged["mentions"]
-    ctx.log.info(f"Sending the report on "
-                 f"{len(found)} mentions")
     send_report(found, tagged["notes"])
-    ctx.log.info("Report sent")
+    ctx.log.info(f"Report sent: {len(found)} mentions")
     return {"mentions": len(found)}
